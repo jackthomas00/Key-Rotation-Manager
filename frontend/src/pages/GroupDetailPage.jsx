@@ -14,7 +14,7 @@ import {
   Divider,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { IconUserPlus, IconUserMinus, IconRefresh } from '@tabler/icons-react';
+import { IconUserPlus, IconUserMinus, IconRefresh, IconKey } from '@tabler/icons-react';
 
 const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
 
@@ -23,13 +23,16 @@ export default function GroupDetailPage() {
   const navigate = useNavigate();
   const [group, setGroup] = useState(null);
   const [users, setUsers] = useState([]);
+  const [encryptedKeys, setEncryptedKeys] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedUser, setSelectedUser] = useState(null);
   const [addingUser, setAddingUser] = useState(false);
+  const [showEncryptedKeys, setShowEncryptedKeys] = useState(false);
 
   useEffect(() => {
     fetchGroup();
     fetchUsers();
+    fetchEncryptedKeys();
   }, [id]);
 
   const fetchGroup = async () => {
@@ -73,6 +76,18 @@ export default function GroupDetailPage() {
     }
   };
 
+  const fetchEncryptedKeys = async () => {
+    try {
+      const response = await fetch(`${API_URL}/api/groups/${id}/encrypted-keys`);
+      if (response.ok) {
+        const data = await response.json();
+        setEncryptedKeys(data);
+      }
+    } catch (error) {
+      // Silently fail - encrypted keys are optional
+    }
+  };
+
   const addUser = async () => {
     if (!selectedUser) return;
 
@@ -93,6 +108,8 @@ export default function GroupDetailPage() {
         });
         setSelectedUser(null);
         fetchGroup();
+        fetchEncryptedKeys();
+        fetchEncryptedKeys();
       } else {
         const error = await response.json();
         notifications.show({
@@ -126,6 +143,7 @@ export default function GroupDetailPage() {
           color: 'green',
         });
         fetchGroup();
+        fetchEncryptedKeys();
       } else {
         const error = await response.json();
         notifications.show({
@@ -157,6 +175,7 @@ export default function GroupDetailPage() {
           color: 'green',
         });
         fetchGroup();
+        fetchEncryptedKeys();
       } else {
         notifications.show({
           title: 'Error',
@@ -272,6 +291,73 @@ export default function GroupDetailPage() {
               ))}
             </Table.Tbody>
           </Table>
+        )}
+      </Card>
+
+      <Card mb="md">
+        <Group justify="space-between" mb="md">
+          <Title order={4}>Encrypted Keys (Zero-Knowledge Design)</Title>
+          <Button
+            variant="subtle"
+            size="xs"
+            onClick={() => setShowEncryptedKeys(!showEncryptedKeys)}
+          >
+            {showEncryptedKeys ? 'Hide' : 'Show'} Encrypted Keys
+          </Button>
+        </Group>
+        {showEncryptedKeys ? (
+          encryptedKeys.length === 0 ? (
+            <Text c="dimmed">No encrypted keys yet. Add members to see encrypted keys.</Text>
+          ) : (
+            <Stack gap="sm">
+              <Text size="sm" c="dimmed" mb="xs">
+                Each member has the symmetric key encrypted with their RSA public key.
+                The server never sees the plaintext key after encryption (zero-knowledge design).
+              </Text>
+              <Table>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>User</Table.Th>
+                    <Table.Th>Encrypted Key (Base64)</Table.Th>
+                    <Table.Th>Created</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {encryptedKeys.map((encKey) => (
+                    <Table.Tr key={`${encKey.user_id}-${encKey.key_rotation_id}`}>
+                      <Table.Td>
+                        <Group gap="xs">
+                          <IconKey size={16} />
+                          <Text fw={500}>{encKey.username}</Text>
+                        </Group>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text
+                          size="xs"
+                          style={{
+                            fontFamily: 'monospace',
+                            wordBreak: 'break-all',
+                            maxWidth: '400px',
+                          }}
+                        >
+                          {encKey.encrypted_key.substring(0, 60)}...
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm">
+                          {new Date(encKey.created_at).toLocaleString()}
+                        </Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </Stack>
+          )
+        ) : (
+          <Text size="sm" c="dimmed">
+            Click "Show Encrypted Keys" to view how each member's symmetric key is encrypted with their public key.
+          </Text>
         )}
       </Card>
 

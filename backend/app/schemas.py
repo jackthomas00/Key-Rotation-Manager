@@ -88,3 +88,29 @@ class KeyRotationResponse(BaseModel):
     class Config:
         from_attributes = True
 
+
+# Encrypted Key Schemas
+class EncryptedKeyInfo(BaseModel):
+    id: int
+    group_id: int
+    group_name: str
+    encrypted_key: str  # Base64-encoded RSA-encrypted symmetric key
+    key_rotation_id: int
+    created_at: datetime
+    is_active: bool
+
+    class Config:
+        from_attributes = True
+
+
+class GroupEncryptedKey(BaseModel):
+    user_id: int
+    username: str
+    encrypted_key: str  # The symmetric key encrypted with this user's public key
+    key_rotation_id: int
+    created_at: datetime
+    is_active: bool
+
+    class Config:
+        from_attributes = True
+

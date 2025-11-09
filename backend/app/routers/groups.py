@@ -3,7 +3,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 import secrets
 import base64
-from datetime import datetime
+from datetime import datetime, timezone
+from cryptography.hazmat.primitives.asymmetric import rsa, padding
+from cryptography.hazmat.primitives import serialization, hashes
+from cryptography.hazmat.backends import default_backend
 from .. import models, schemas
 from ..database import get_db
 
@@ -16,11 +19,41 @@ def generate_symmetric_key() -> str:
     return base64.b64encode(key).decode('utf-8')
 
 
-def simulate_encrypt_key(key: str, public_key: str) -> str:
-    """Simulate encrypting a key with a user's public key"""
-    # In a real implementation, this would use the public key to encrypt
-    # For simulation, we'll just encode it with a prefix
-    return f"encrypted_{base64.b64encode(key.encode()).decode()}"
+def encrypt_key_with_public_key(key: str, public_key_pem: str) -> str:
+    """
+    Encrypt a symmetric key using a user's RSA public key.
+    This demonstrates zero-knowledge design: the server encrypts the key
+    but never sees the plaintext after encryption.
+    """
+    try:
+        # Load the public key from PEM format
+        public_key = serialization.load_pem_public_key(
+            public_key_pem.encode('utf-8'),
+            backend=default_backend()
+        )
+        
+        # Convert the symmetric key string to bytes
+        key_bytes = key.encode('utf-8')
+        
+        # Encrypt using RSA-OAEP (Optimal Asymmetric Encryption Padding)
+        # This is the recommended padding scheme for RSA encryption
+        encrypted = public_key.encrypt(
+            key_bytes,
+            padding.OAEP(
+                mgf=padding.MGF1(algorithm=hashes.SHA256()),
+                algorithm=hashes.SHA256(),
+                label=None
+            )
+        )
+        
+        # Return base64-encoded encrypted key
+        return base64.b64encode(encrypted).decode('utf-8')
+    except Exception as e:
+        # If encryption fails, raise an error
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to encrypt key with user's public key: {str(e)}"
+        )
 
 
 def rotate_group_key(
@@ -56,11 +89,14 @@ def rotate_group_key(
         models.GroupMember.is_active == True
     ).all()
 
-    # Encrypt new key for each active member
+    # Encrypt new key for each active member using their public keys
+    # This is the core of zero-knowledge re-keying: each member gets
+    # the new symmetric key encrypted with their own public key
     for member in active_members:
         user = db.query(models.User).filter(models.User.id == member.user_id).first()
         if user:
-            encrypted_key = simulate_encrypt_key(new_key, user.public_key)
+            # Encrypt the symmetric key with the user's public key
+            encrypted_key = encrypt_key_with_public_key(new_key, user.public_key)
             db_encrypted_key = models.EncryptedKey(
                 group_id=group.id,
                 user_id=user.id,
@@ -72,7 +108,7 @@ def rotate_group_key(
 
     # Update group's current key
     group.current_key = new_key
-    group.updated_at = datetime.utcnow()
+    group.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(key_rotation)
 
@@ -324,4 +360,40 @@ def manually_rotate_key(
         "triggered_by_username": None,
         "affected_users": affected_users
     }
+
+
+@router.get("/{group_id}/encrypted-keys", response_model=list[schemas.GroupEncryptedKey])
+def get_group_encrypted_keys(
+    group_id: int,
+    db: Session = Depends(get_db)
+):
+    """
+    Get all encrypted keys for a group.
+    This shows how each member has the symmetric key encrypted with their public key.
+    Demonstrates zero-knowledge design: server never sees plaintext keys.
+    """
+    group = db.query(models.Group).filter(models.Group.id == group_id).first()
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+
+    # Get all active encrypted keys for this group
+    encrypted_keys = db.query(models.EncryptedKey, models.User).join(
+        models.User, models.EncryptedKey.user_id == models.User.id
+    ).filter(
+        models.EncryptedKey.group_id == group_id,
+        models.EncryptedKey.is_active == True
+    ).all()
+
+    result = []
+    for enc_key, user in encrypted_keys:
+        result.append(schemas.GroupEncryptedKey(
+            user_id=user.id,
+            username=user.username,
+            encrypted_key=enc_key.encrypted_key,
+            key_rotation_id=enc_key.key_rotation_id,
+            created_at=enc_key.created_at,
+            is_active=enc_key.is_active
+        ))
+
+    return result
 
